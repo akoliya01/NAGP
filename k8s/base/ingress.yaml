@@ -1,0 +1,23 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-ingress
+  namespace: nagp
+spec:
+  ingressClassName: nginx
+  defaultBackend:
+    service:
+      name: api-service
+      port:
+        number: 80
+  rules:
+    - host: nagp-api.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-service
+                port:
+                  number: 80

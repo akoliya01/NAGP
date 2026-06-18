@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-init-sql
+  namespace: nagp
+data:
+  init.sql: |
+    CREATE TABLE IF NOT EXISTS products (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(100) NOT NULL,
+      category VARCHAR(100) NOT NULL,
+      price NUMERIC(10,2) NOT NULL
+    );
+
+    INSERT INTO products (name, category, price)
+    VALUES
+      ('Laptop Pro 14', 'Electronics', 1499.00),
+      ('Wireless Mouse', 'Electronics', 29.99),
+      ('Desk Chair', 'Furniture', 199.50),
+      ('Standing Desk', 'Furniture', 499.00),
+      ('Notebook Set', 'Stationery', 14.75),
+      ('Water Bottle', 'Accessories', 19.90),
+      ('Noise Cancelling Headphones', 'Electronics', 299.99),
+      ('LED Desk Lamp', 'Furniture', 45.00)
+    ON CONFLICT DO NOTHING;
