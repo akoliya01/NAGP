@@ -4,7 +4,7 @@
 - Repository URL: https://github.com/akoliya01/NAGP/tree/main
 - ACR URL: nagpacr.azurecr.io/nagp-api
 - Service API URL: http://nagp-api.test/api/records
-- Screen Recording URL: https://<your-video-link>
+- Screen Recording URL: https://drive.google.com/drive/folders/1RB3fqzjfK9YNCVaxzCje9lrf4eZuoyeF
 
 ## Deployment Architecture
 
