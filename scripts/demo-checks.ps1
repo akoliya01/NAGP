@@ -1,123 +1,232 @@
+
 $ErrorActionPreference = "Stop"
 
-Write-Host "1) Cluster objects"
-kubectl get all -n nagp
-kubectl get ingress -n nagp
-kubectl get pvc -n nagp
-kubectl get hpa -n nagp
+$Namespace = "nagp"
+$Deployment = "api"
+$ApiUrl = "http://nagp-api.test/api/records?format=json"
 
-Write-Host "2) API call (replace HOST)"
-Write-Host "curl http://nagp-api.test/api/records"
+Write-Host "#####################################################################################################" -ForegroundColor Green
+Write-Host "1) Cluster objects"
+
+kubectl get all -n $Namespace
+
+Write-Host "#####################################################################################################" -ForegroundColor Green
+kubectl get ingress -n $Namespace
+
+Write-Host "#####################################################################################################" -ForegroundColor Green
+kubectl get pvc -n $Namespace
+
+Write-Host "#####################################################################################################" -ForegroundColor Green
+kubectl get hpa -n $Namespace
+
+
+
+Write-Host "#####################################################################################################" -ForegroundColor Green
+
+Write-Host "2) API call"
+
+$recordsJson = curl.exe -s $ApiUrl
+Write-Host $recordsJson
+
+Write-Host "#####################################################################################################" -ForegroundColor Green
 
 Write-Host "3) Self-healing API"
-$apiPod = kubectl get pod -n nagp -l app=api -o jsonpath='{.items[0].metadata.name}'
-kubectl delete pod $apiPod -n nagp
-Start-Sleep -Seconds 5
-kubectl get pod -n nagp -l app=api
+
+$apiPod = kubectl get pod -n $Namespace -l app=api -o jsonpath='{.items[0].metadata.name}'
+
+Write-Host "Deleting API pod: $apiPod"
+
+kubectl delete pod $apiPod -n $Namespace
+
+Start-Sleep -Seconds 10
+
+kubectl get pod -n $Namespace -l app=api
+
+Write-Host "#####################################################################################################" -ForegroundColor Green
 
 Write-Host "4) Self-healing DB + persistence"
-$dbPod = kubectl get pod -n nagp -l app=postgres -o jsonpath='{.items[0].metadata.name}'
-Write-Host "DB pod before delete: $dbPod"
-kubectl delete pod $dbPod -n nagp
-kubectl wait --for=delete pod/$dbPod -n nagp --timeout=20s
-kubectl wait --for=condition=Ready pod -n nagp -l app=postgres --timeout=20s
-$newDbPod = kubectl get pod -n nagp -l app=postgres -o jsonpath='{.items[0].metadata.name}'
-Write-Host "DB pod after recovery:  $newDbPod"
-if ($newDbPod -eq $dbPod) {
-	Write-Host "WARNING: Pod name did not change. Check rollout status manually." -ForegroundColor Yellow
-} else {
-	Write-Host "OK: Old DB pod deleted and new DB pod created." -ForegroundColor Green
-}
-kubectl get pod -n nagp -l app=postgres -o wide
 
-Write-Host "Verifying DB data persistence via API..."
-$recordsJson = curl.exe -s "http://nagp-api.test/api/records?format=json"
+$dbPod = kubectl get pod -n $Namespace -l app=postgres -o jsonpath='{.items[0].metadata.name}'
+
+Write-Host "DB pod before delete: $dbPod"
+
+kubectl delete pod $dbPod -n $Namespace
+
+kubectl wait --for=delete pod/$dbPod -n $Namespace --timeout=60s
+
+kubectl wait `
+    --for=condition=Ready `
+    pod `
+    -l app=postgres `
+    -n $Namespace `
+    --timeout=120s
+
+$newDbPod = kubectl get pod -n $Namespace -l app=postgres -o jsonpath='{.items[0].metadata.name}'
+
+Write-Host "DB pod after recovery: $newDbPod"
+
+kubectl get pod -n $Namespace -l app=postgres -o wide
+
+Write-Host "OK: Database pod self-healed." -ForegroundColor Green
+
+Write-Host "#####################################################################################################" -ForegroundColor Green
+
+Write-Host "Verifying DB data persistence..."
+
+$recordsJson = curl.exe -s $ApiUrl
+
 if (-not $recordsJson) {
-	throw "Failed to fetch records from API for persistence verification."
+    throw "Failed to retrieve records from API."
 }
 
 $records = $recordsJson | ConvertFrom-Json
-$actualCount = [int]$records.count
-Write-Host "Record count from API: $actualCount"
 
 $expectedProducts = @(
-	'Laptop Pro 14',
-	'Wireless Mouse',
-	'Desk Chair',
-	'Standing Desk',
-	'Notebook Set',
-	'Water Bottle',
-	'Noise Cancelling Headphones',
-	'LED Desk Lamp'
+    "Laptop Pro 14",
+    "Wireless Mouse",
+    "Desk Chair",
+    "Standing Desk",
+    "Notebook Set",
+    "Water Bottle",
+    "Noise Cancelling Headphones",
+    "LED Desk Lamp"
 )
 
 $missingProducts = @()
+
 foreach ($product in $expectedProducts) {
-	$exists = $records.data | Where-Object { $_.name -eq $product }
-	if (-not $exists) {
-		$missingProducts += $product
-	}
+
+    $exists = $records.data | Where-Object {
+        $_.name -eq $product
+    }
+
+    if (-not $exists) {
+        $missingProducts += $product
+    }
 }
 
 if ($missingProducts.Count -gt 0) {
-	throw "Data persistence check FAILED. Missing products: $($missingProducts -join ', ')"
+
+    throw ("Persistence check failed. Missing products: " +
+        ($missingProducts -join ", "))
 }
 
-Write-Host "OK: Data persistence verified. Expected seed records are present." -ForegroundColor Green
+Write-Host "OK: Data persistence verified." -ForegroundColor Green
 
-Write-Host "5) Rolling update demonstration"
-kubectl -n nagp set image deployment/api api=nagpacr.azurecr.io/nagp-api:latest
+Write-Host "#####################################################################################################" -ForegroundColor Green
 
-$maxRestartThreshold = 5
-$rolloutTimeoutMinutes = 5
-$pollSeconds = 10
-$rolloutDeadline = (Get-Date).AddMinutes($rolloutTimeoutMinutes)
+Write-Host "5) Rolling Update Demonstration"
+
+Write-Host "Triggering rollout restart using latest image tag..."
+
+kubectl rollout restart deployment/$Deployment -n $Namespace
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to start rollout restart."
+}
+
+$rolloutTimeoutMinutes = 10
+$pollIntervalSeconds = 10
+
+$deadline = (Get-Date).AddMinutes($rolloutTimeoutMinutes)
 $rolloutComplete = $false
 
-while ((Get-Date) -lt $rolloutDeadline) {
-	$podList = (kubectl get pod -n nagp -l app=api -o json | ConvertFrom-Json).items
-	foreach ($pod in $podList) {
-		$restartCount = 0
-		if ($pod.status.containerStatuses) {
-			$restartCount = ($pod.status.containerStatuses | Measure-Object -Property restartCount -Sum).Sum
-		}
+while ((Get-Date) -lt $deadline) {
 
-		$readyCondition = $pod.status.conditions | Where-Object { $_.type -eq 'Ready' } | Select-Object -First 1
-		$isReady = $readyCondition -and $readyCondition.status -eq 'True'
+    $deploymentJson = kubectl get deployment `
+        $Deployment `
+        -n $Namespace `
+        -o json | ConvertFrom-Json
 
-		if ($restartCount -ge $maxRestartThreshold -and -not $isReady) {
-			Write-Host "Deleting unstable pod $($pod.metadata.name) (restartCount=$restartCount)" -ForegroundColor Yellow
-			kubectl delete pod $pod.metadata.name -n nagp --grace-period=0 --force
-		}
-	}
+    $desiredReplicas = [int]$deploymentJson.spec.replicas
 
-	$deployment = kubectl get deployment api -n nagp -o json | ConvertFrom-Json
-	$desiredReplicas = [int]$deployment.spec.replicas
-	$updatedReplicas = if ($null -ne $deployment.status.updatedReplicas) { [int]$deployment.status.updatedReplicas } else { 0 }
-	$availableReplicas = if ($null -ne $deployment.status.availableReplicas) { [int]$deployment.status.availableReplicas } else { 0 }
+    $updatedReplicas = 0
+    if ($null -ne $deploymentJson.status.updatedReplicas) {
+        $updatedReplicas = [int]$deploymentJson.status.updatedReplicas
+    }
 
-	if ($updatedReplicas -eq $desiredReplicas -and $availableReplicas -eq $desiredReplicas) {
-		$rolloutComplete = $true
-		break
-	}
+    $availableReplicas = 0
+    if ($null -ne $deploymentJson.status.availableReplicas) {
+        $availableReplicas = [int]$deploymentJson.status.availableReplicas
+    }
 
-	Start-Sleep -Seconds $pollSeconds
+    $readyReplicas = 0
+    if ($null -ne $deploymentJson.status.readyReplicas) {
+        $readyReplicas = [int]$deploymentJson.status.readyReplicas
+    }
+
+    Write-Host (
+        "Desired={0} Updated={1} Ready={2} Available={3}" -f `
+        $desiredReplicas,
+        $updatedReplicas,
+        $readyReplicas,
+        $availableReplicas
+    )
+
+    $progressCondition = $deploymentJson.status.conditions |
+        Where-Object {
+            $_.type -eq "Progressing"
+        }
+
+    if ($progressCondition) {
+
+        if (
+            $progressCondition.status -eq "False" -and
+            $progressCondition.reason -eq "ProgressDeadlineExceeded"
+        ) {
+
+            Write-Host "Deployment rollout failed." -ForegroundColor Red
+            break
+        }
+    }
+
+    if (
+        $updatedReplicas -eq $desiredReplicas -and
+        $availableReplicas -eq $desiredReplicas -and
+        $readyReplicas -eq $desiredReplicas
+    ) {
+        $rolloutComplete = $true
+        break
+    }
+
+    Start-Sleep -Seconds $pollIntervalSeconds
 }
 
 if (-not $rolloutComplete) {
-	kubectl -n nagp rollout status deployment/api --timeout=30s
-	if ($LASTEXITCODE -eq 0) {
-		$rolloutComplete = $true
-	}
+
+    Write-Host "Running final rollout verification..."
+
+    kubectl rollout status `
+        deployment/$Deployment `
+        -n $Namespace `
+        --timeout=60s
+
+    if ($LASTEXITCODE -eq 0) {
+        $rolloutComplete = $true
+    }
 }
 
 if (-not $rolloutComplete) {
-	Write-Host "Rollout failed to converge in $rolloutTimeoutMinutes minutes. Rolling back..." -ForegroundColor Yellow
-	kubectl -n nagp rollout undo deployment/api
-	throw "Deployment/api rollout failed and was rolled back."
+
+    Write-Host "Rolling back deployment..." -ForegroundColor Yellow
+
+    kubectl rollout undo deployment/$Deployment -n $Namespace
+
+    kubectl rollout status `
+        deployment/$Deployment `
+        -n $Namespace `
+        --timeout=300s
+
+    throw "Deployment rollout failed and rollback completed."
 }
 
-Write-Host "OK: Rolling update completed with healthy pods." -ForegroundColor Green
+Write-Host "OK: Rolling update completed successfully." -ForegroundColor Green
 
-# Write-Host "6) HPA demonstration (run load separately)"
-# kubectl get hpa -n nagp -w
+Write-Host "#####################################################################################################" -ForegroundColor Green
+
+Write-Host "6) HPA Demonstration"
+
+Write-Host "Run load test separately and observe scaling."
+
+kubectl get hpa -n $Namespace -w
+

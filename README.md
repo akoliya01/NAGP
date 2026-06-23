@@ -1,9 +1,9 @@
 # NAGP AKS Multi-Tier Kubernetes Assignment
 
 ## Submission Links (Update Before Final Submission)
-- Repository URL: https://github.com/<your-org>/<your-repo>
-- ACR URL: <your-acr-name>.azurecr.io/nagp-api
-- Service API URL: http://<your-ingress-host>/api/records
+- Repository URL: https://github.com/akoliya01/NAGP/tree/main
+- ACR URL: nagpacr.azurecr.io/nagp-api
+- Service API URL: http://nagp-api.test/api/records
 - Screen Recording URL: https://<your-video-link>
 
 ## Deployment Architecture
@@ -33,7 +33,7 @@
                                       │
                         ┌─────────────▼──────────────┐
                         │ Azure Public IP             │
-                        │ 20.72.135.119:80            │
+                        │            │
                         │ (Load Balancer Front-end)   │
                         └─────────────┬────────────────┘
                                       │
@@ -43,15 +43,15 @@
          ┌──────────────╫────────────────────────╮  ║
          │              ║                        │  ║
     ┌────▼─────┐    ┌────▼──────────────────────▼──▼──┐
-    │ Ingress  │    │ API Service (ClusterIP)         │
-    │NGINX-LB  │───►│ nagp:80                         │
+    │ Ingress  │    │ API Service (ClusterIP)          │
+    │NGINX-LB  │───►│ nagp:80                          │
     │(NodePort)│    │                                  │
-    │ :30921   │    ├──────────────────────────────────┤
-    └──────────┘    │ API Deployment (4 Pods)         │
-                    │ • api-d669b5488-99zmb           │
-                    │ • api-d669b5488-hvhjp           │
-                    │ • api-d669b5488-n446t           │
-                    │ • api-d669b5488-x2xlj           │
+    │ :31085   │    ├──────────────────────────────────┤
+    └──────────┘    │ API Deployment (4 Pods)          │
+                    │ • api-*-*           │
+                    │ • api-*-*           │
+                    │ • api-*-*           │
+                    │ • api-*-*           │
                     │ (FastAPI :8000, CPU/Mem limited)│
                     └────────────┬──────────────────────┘
                                  │ DB_HOST=postgres,
@@ -69,10 +69,6 @@
                     │ (1 Pod, :5432)           │
                     │ PVC: 5Gi (data)          │
                     └───────────────────────────┘
-        ║                                        ║
-        ║  Private Cluster (no external access  ║
-        ║  to pods except via ingress)          ║
-        ╚════════════════════════════════════════╝
 ```
 
 ### End-to-End Request Flow
@@ -84,7 +80,7 @@
    Ingress → nagp-api.test:80 → api-service:80
    ↓
 3. LOAD BALANCING (Round-Robin)
-   api-service → selects pod (api-d669b5488-*)
+   api-service → selects pod (api-*-*)
    ↓
 4. API POD PROCESSING
    Pod → /api/records endpoint
@@ -104,7 +100,7 @@
 ### ACR Build & Push Workflow
 ```
 ┌──────────────────────────────────────────────────────────┐
-│ CI/CD Pipeline: GitHub Actions / Local Build             │
+│                     Local Build             │
 └──────────┬───────────────────────────────────────────────┘
            │
     ┌──────▼──────────┐
@@ -205,7 +201,6 @@
 - Kubernetes: AKS (2–6 nodes, Standard_D2as_v5 VMs)
 - Ingress: NGINX (public LoadBalancer, port 80 only)
 - Scaling: HPA (2–8 replicas) + Cluster Autoscaler
-- CI/CD: GitHub Actions (automated build/push/deploy)
 - FinOps: Optimized resource requests via observed metrics
 
 ## Repository Structure
@@ -214,10 +209,10 @@
 - `k8s/overlays/prod`: production overlay with HPA and PDB
 - `k8s/overlays/optimized`: FinOps-tuned overlay based on observed metrics
 - `scripts`: bootstrap, demo, and FinOps observation scripts
-- `docs`: requirement and solution documentation
 
 ## How to Access the API in a Browser
-See [docs/azure-browser-access.md](docs/azure-browser-access.md) for the full Azure deployment and browser access flow.
+
+http://nagp-api.test/api/records
 
 **Note:** This deployment uses HTTP-only (port 80). For production, implement TLS/SSL separately.
 
@@ -225,11 +220,11 @@ See [docs/azure-browser-access.md](docs/azure-browser-access.md) for the full Az
 ```bash
 # Login to Azure and ACR
 az login
-az acr login --name <your-acr-name>
+az acr login --name nagpacr
 
 # Build and push
-docker build -t <your-acr-name>.azurecr.io/nagp-api:latest ./src/api
-docker push <your-acr-name>.azurecr.io/nagp-api:latest
+docker build -t nagpacr.azurecr.io/nagp-api:latest ./src/api
+docker push nagpacr.azurecr.io/nagp-api:latest
 ```
 
 ## Deploy to AKS
@@ -254,7 +249,7 @@ kubectl -n nagp create secret generic db-secret `
 
 # Verify secret created
 kubectl get secret -n nagp db-secret
-kubectl -n nagp get secret db-secret -o jsonpath='{.data.DB_PASSWORD}' | base64 -d
+kubectl -n nagp get secret db-secret -o jsonpath='{.data.DB_PASSWORD}'
 ```
 
 3. Deploy manifests (secret must exist first):
@@ -264,7 +259,7 @@ kubectl apply -k k8s/overlays/prod
 
 4. Map host to ingress external IP and test:
 ```bash
-curl http://<your-ingress-host>/api/records
+curl http://nagp-api.test/api/records
 ```
 
 ## Mandatory Demonstrations
@@ -286,23 +281,6 @@ Manual proof points:
 - Observed-metrics capture script: `scripts/finops-observe.ps1`.
 - Optimized tuning overlay: `k8s/overlays/optimized`.
 
-## Infrastructure Cleanup and Fresh Redeployment
-
-To delete the entire infrastructure and redeploy cleanly (useful for removing orphaned resources):
-
-```powershell
-# Delete all resources
-az group delete --name rg-nagp --yes
-
-# Redeploy from scratch
-./scripts/aks-bootstrap.ps1 -SubscriptionId "<sub-id>" -ResourceGroup "rg-nagp" -Location "eastus" -ClusterName "aks-nagp" -AcrName "nagpacr"
-```
-
-Fresh deployments will have:
-- Exactly **one public IP** for ingress (no orphans)
-- HTTP-only (port 80) — no HTTPS overhead for development
-- Nodes as private-only (secure by default)
-
 ## Security Notes
 
 **Secret Management Best Practice:**
@@ -318,194 +296,4 @@ Fresh deployments will have:
 - All workloads isolated in `nagp` namespace
 - RBAC: Pods authenticate to ACR via managed identity
 
-## CI/CD
-GitHub Actions workflow at `.github/workflows/build-push-deploy.yml`:
-- Builds image from `src/api`
-- Pushes image to ACR (`<your-acr-name>.azurecr.io/nagp-api`)
-- Deploys to AKS using `kubectl apply -k`
-
-Required GitHub Secrets:
-- `AZURE_CREDENTIALS`
-- `ACR_NAME`
-- `AKS_RESOURCE_GROUP`
-- `AKS_CLUSTER_NAME`
-
 ---
-
-## 🔍 Reviewer Checklist
-
-Use this checklist to validate all requirements are met:
-
-### Infrastructure & Deployment ✅
-- [ ] **Kubernetes Cluster**: AKS cluster running (2–6 nodes, Standard_D2as_v5)
-  - Command: `kubectl get nodes`
-  - Expected: 2+ nodes in Ready state
-  
-- [ ] **Container Registry**: Images pushed to ACR
-  - Command: `az acr repository list --name nagpacr`
-  - Expected: nagp-api repository with latest tag
-  
-- [ ] **Namespacing**: Resources isolated in `nagp` namespace
-  - Command: `kubectl get ns nagp`
-  - Expected: Active namespace
-
-- [ ] **Ingress**: Public IP accessible at port 80
-  - Command: `kubectl get svc -n nagp ingress-nginx-controller | grep EXTERNAL-IP`
-  - Expected: Public IP (e.g., 20.72.135.119)
-
-### API Deployment (4 Pods) ✅
-- [ ] **Replicas Running**: All 4 pods healthy
-  - Command: `kubectl get pods -n nagp -l app=api`
-  - Expected: 4/4 Running, status Ready = True
-  
-- [ ] **Health Probes**: Startup, liveness, readiness passing
-  - Command: `kubectl describe pod <pod-name> -n nagp | grep -A2 Probes`
-  - Expected: All probes successful with 0 failures
-  
-- [ ] **Resource Requests Set**: CPU 120m, Memory 192Mi (optimized)
-  - Command: `kubectl get deploy api -n nagp -o jsonpath='{.spec.template.spec.containers[0].resources}'`
-  - Expected: `{"limits":{"cpu":"350m","memory":"384Mi"},"requests":{"cpu":"120m","memory":"192Mi"}}`
-  
-- [ ] **No Throttling**: Pod restarts = 0
-  - Command: `kubectl get pods -n nagp -l app=api -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}'`
-  - Expected: All zeros (0 0 0 0)
-
-### Database Deployment (PostgreSQL) ✅
-- [ ] **StatefulSet**: postgres-0 running with PVC
-  - Command: `kubectl get statefulset -n nagp`
-  - Expected: 1/1 Ready
-  
-- [ ] **Persistence**: PVC mounted (5Gi)
-  - Command: `kubectl get pvc -n nagp`
-  - Expected: db-data claim, status Bound, 5Gi capacity
-  
-- [ ] **Seed Data**: 8 product rows inserted
-  - Command: `kubectl exec -n nagp postgres-0 -- psql -U appuser -d appdb -c "SELECT count(*) FROM products;"`
-  - Expected: count = 8
-  
-- [ ] **Password Sync**: DB connects with secret password
-  - Command: `kubectl -n nagp exec postgres-0 -- psql -U appuser -d appdb -c "SELECT 1;"`
-  - Expected: SELECT returns 1 (no auth error)
-
-### API Functionality ✅
-- [ ] **Records Endpoint**: Returns JSON with product data
-  - Command: `kubectl run -n nagp test-curl --image=curlimages/curl --rm -it --restart=Never -- curl http://api-service/api/records?format=json`
-  - Expected: HTTP 200, JSON response with count=8, 8 product rows
-  
-- [ ] **Health Endpoint (Live)**: Non-blocking, always 200
-  - Command: `curl http://<ingress-ip>/health/live`
-  - Expected: HTTP 200 (immediate, before DB connection)
-  
-- [ ] **Health Endpoint (Ready)**: DB connection check, 200/503
-  - Command: `curl http://<ingress-ip>/health/ready`
-  - Expected: HTTP 200 (DB ready) or 503 (DB unavailable)
-
-### Scaling & Self-Healing ✅
-- [ ] **HPA Status**: Min 2, Max 8 replicas, targets 65% CPU / 70% memory
-  - Command: `kubectl get hpa api-hpa -n nagp -o wide`
-  - Expected: MINPODS=2, MAXPODS=8, TARGETS showing CPU/memory percentages
-  
-- [ ] **Pod Auto-Recovery**: Delete pod, verify auto-restart
-  - Commands:
-    ```bash
-    kubectl delete pod <api-pod-name> -n nagp
-    kubectl get pods -n nagp -l app=api  # Check new pod created
-    ```
-  - Expected: New pod created within 10 seconds, Ready status restored
-  
-- [ ] **DB Data Persistence**: Delete postgres-0, verify data retained
-  - Commands:
-    ```bash
-    kubectl delete pod postgres-0 -n nagp
-    sleep 5
-    kubectl exec -n nagp postgres-0 -- psql -U appuser -d appdb -c "SELECT count(*) FROM products;"
-    ```
-  - Expected: New pod created, count = 8 (data persisted via PVC)
-
-### Rolling Update Safety ✅
-- [ ] **Zero Downtime**: maxUnavailable = 0 protects 4 pods
-  - Command: View [k8s/base/api-deployment.yaml](k8s/base/api-deployment.yaml#L8-L11)
-  - Expected: `maxUnavailable: 0`, `maxSurge: 1`
-  
-- [ ] **Rollout Completion**: Demo script monitors progress
-  - Command: `./scripts/demo-checks.ps1`
-  - Expected: Rollout completes within 5 minutes, all pods Ready
-
-### FinOps Optimization ✅
-- [ ] **Baseline Metrics Captured**: Script records CPU/memory usage
-  - Command: `./scripts/finops-observe.ps1 -SampleSeconds 60`
-  - Expected: Output shows CPU 2–30m, memory 42–44Mi per pod
-  
-- [ ] **Optimized Profile Applied**: Resources reduced 25–40%
-  - Command: `kubectl get deploy api -n nagp -o jsonpath='{.spec.template.spec.containers[0].resources}'`
-  - Expected: CPU 120m/350m, Memory 192Mi/384Mi (vs baseline 200m/500m, 256Mi/512Mi)
-  
-- [ ] **Cost Savings Documented**: finops.md includes annual estimates
-  - View: [docs/finops.md](docs/finops.md)
-  - Expected: Annual cluster savings ~$60 documented, no throttling observed
-
-### Documentation ✅
-- [ ] **Solution Documentation**: All requirements addressed
-  - View: [docs/solution-documentation.md](docs/solution-documentation.md)
-  - Check: All **MUST** and **SHOULD** criteria marked complete
-  
-- [ ] **Architecture Guide**: Deployment decisions explained
-  - View: [docs/GUIDE.md](docs/GUIDE.md)
-  - Check: Sections 1–13 covering design, operations, scaling, rollout
-  
-- [ ] **FinOps Plan**: Cost optimization documented
-  - View: [docs/finops.md](docs/finops.md)
-  - Check: 5 optimization opportunities + observed metrics + cost projections
-  
-- [ ] **Browser Access Guide**: Testing instructions provided
-  - View: [docs/azure-browser-access.md](docs/azure-browser-access.md)
-  - Check: Steps for mapping host, testing external access, proxy troubleshooting
-
-### Network & Security ✅
-- [ ] **Namespace Isolation**: All resources in `nagp` namespace
-  - Command: `kubectl get all -n nagp`
-  - Expected: All nagp resources listed (no spillover into default)
-  
-- [ ] **Service Discovery**: DB service accessible by DNS name
-  - Command: `kubectl exec -n nagp <api-pod> -- nslookup postgres`
-  - Expected: postgres resolves to ClusterIP (internal address)
-  
-- [ ] **No External DB Access**: PostgreSQL service is ClusterIP only
-  - Command: `kubectl get svc -n nagp postgres`
-  - Expected: TYPE=ClusterIP (not LoadBalancer or NodePort)
-  
-- [ ] **Secret Management**: DB password via kubectl create (NOT YAML files)
-  - Command: `kubectl get secret -n nagp db-secret`
-  - Expected: Secret exists with DATA=2 (DB_PASSWORD, POSTGRES_PASSWORD)
-  - ✅ Verify: `kubectl -n nagp get secret db-secret -o jsonpath='{.data.DB_PASSWORD}' | base64 -d` returns actual password
-  - ⚠️ Note: k8s/base/db-secret.yaml is a template only (commented out, not used)
-
----
-
-## Quick Validation Commands
-
-Run these to validate the entire deployment in <30 seconds:
-
-```powershell
-# 1. Check all pods running
-kubectl get pods -n nagp
-
-# 2. Verify 8 seed rows in database
-kubectl exec -n nagp postgres-0 -- psql -U appuser -d appdb -c "SELECT count(*) FROM products;"
-
-# 3. Test API endpoint (cluster-internal)
-kubectl run -n nagp test-curl --image=curlimages/curl --rm -it --restart=Never -- curl http://api-service/api/records?format=json
-
-# 4. Check HPA status
-kubectl get hpa api-hpa -n nagp
-
-# 5. Verify optimized resources applied
-kubectl get deploy api -n nagp -o jsonpath='{.spec.template.spec.containers[0].resources}'
-```
-
-Expected output summary:
-- 5 pods running (4 api + 1 postgres)
-- count = 8
-- HTTP 200 JSON response with 8 products
-- HPA: REPLICAS=2–8, CPU targets 65%
-- Resources: cpu 120m/350m, memory 192Mi/384Mi
